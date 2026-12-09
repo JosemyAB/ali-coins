@@ -1,6 +1,6 @@
 {
   "name": "ali-coins",
-  "version": "2.5.1",
+  "version": "2.5.2",
   "description": "Automação resiliente de check-in diário e tarefas de moedas do AliExpress com Playwright.",
   "main": "all.js",
   "engines": {
@@ -55,17 +55,17 @@
   "license": "ISC",
   "dependencies": {
     "commander": "^15.1.0",
-    "dotenv": "^18.0.9",
+    "dotenv": "^18.0.10",
     "pino": "^10.4.0",
-    "playwright": "^1.65.0",
-    "undici": "^8.12.4",
+    "playwright": "^1.65.1",
+    "undici": "^8.14.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "eslint": "^10.14.0",
+    "eslint": "^10.16.0",
     "globals": "^17.14.0",
     "husky": "^9.1.7",
-    "lint-staged": "^17.6.0",
+    "lint-staged": "^17.6.3",
     "pino-pretty": "^13.2.0",
     "prettier": "^3.10.1"
   }
