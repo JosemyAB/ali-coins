@@ -95,6 +95,12 @@ test('createCookieDecryptor - decifra v10 e remove o hash de domínio', () => {
   assert.equal(decrypt(encrypted, '.aliexpress.com'), 'cookie-secret-value');
 });
 
+test('createCookieDecryptor - valor vazio (apenas o hash do domínio) retorna string vazia', () => {
+  const decrypt = createCookieDecryptor(TEST_PASSWORD);
+  const encrypted = Buffer.from(encryptChromeCookie('.aliexpress.com', ''), 'hex');
+  assert.equal(decrypt(encrypted, '.aliexpress.com'), '');
+});
+
 test('createCookieDecryptor - rejeita formato v20 não suportado', () => {
   const decrypt = createCookieDecryptor(TEST_PASSWORD);
   assert.throws(
@@ -119,9 +125,37 @@ test('buildStorageState - monta cookies válidos e descarta expirados', () => {
 
   assert.equal(result.expired, 1);
   assert.equal(result.undecryptable, 0);
+  assert.equal(result.invalid, 0);
   assert.equal(result.cookies.length, 1);
   assert.equal(result.cookies[0].name, 'xman_us_t');
   assert.equal(result.cookies[0].value, 'auth-value');
   assert.equal(result.cookies[0].expires, -1);
   assert.equal(result.cookies[0].secure, true);
+});
+
+test('buildStorageState - descarta cookies que o CDP rejeita (valor inválido, hash vazio, SameSite inseguro)', () => {
+  const rows = [
+    makeRow({ encrypted_hex: encryptChromeCookie('.aliexpress.com', 'auth-value') }),
+    makeRow({
+      host_key: 'es.aliexpress.com',
+      name: 'g_state',
+      encrypted_hex: encryptChromeCookie('es.aliexpress.com', '{"i_l":0}')
+    }),
+    makeRow({
+      name: 'AB_ALG',
+      encrypted_hex: encryptChromeCookie('.aliexpress.com', '')
+    }),
+    makeRow({
+      name: 'none_insecure',
+      encrypted_hex: encryptChromeCookie('.aliexpress.com', 'value'),
+      samesite: 0,
+      is_secure: 0
+    })
+  ];
+
+  const result = buildStorageState(rows, TEST_PASSWORD);
+
+  assert.equal(result.invalid, 2); // g_state (aspas) + none_insecure
+  assert.equal(result.cookies.length, 1);
+  assert.equal(result.cookies[0].name, 'xman_us_t');
 });

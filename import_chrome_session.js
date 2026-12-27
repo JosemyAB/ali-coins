@@ -118,8 +118,10 @@ function createCookieDecryptor(password) {
       const plain = Buffer.concat([decipher.update(encryptedValue.subarray(3)), decipher.final()]);
       // Chrome >= 130: drop the SHA-256(host_key) stored at the start of the value.
       const hostHash = crypto.createHash('sha256').update(hostKey).digest();
+      // `>=` also handles cookies with an empty value: the plaintext is only the
+      // 32-byte hash and must become '' (otherwise the hash leaks as the value).
       const value =
-        plain.length > DOMAIN_HASH_BYTES && plain.subarray(0, DOMAIN_HASH_BYTES).equals(hostHash)
+        plain.length >= DOMAIN_HASH_BYTES && plain.subarray(0, DOMAIN_HASH_BYTES).equals(hostHash)
           ? plain.subarray(DOMAIN_HASH_BYTES)
           : plain;
       return value.toString('utf8');
@@ -196,6 +198,13 @@ function isExpired(expires) {
   return typeof expires === 'number' && expires > 0 && expires * 1000 <= Date.now();
 }
 
+// RFC 6265 cookie-octet. Chromium's CDP Storage.setCookies rejects values with
+// quotes, spaces, control chars or non-ASCII bytes ("Invalid cookie fields").
+// Some Chrome cookies (e.g. Google's `g_state` JSON) violate this and are not
+// needed for AliExpress auth, so they are safely discarded.
+const COOKIE_VALUE_RE = /^[\x21\x23-\x2B\x2D-\x3A\x3C-\x5B\x5D-\x7E]*$/;
+const COOKIE_NAME_RE = /^[\x21-\x7E]+$/;
+
 function toPlaywrightCookie(row, decryptValue) {
   const expires = chromeTimeToUnixSeconds(row.expires_utc);
   const cookie = {
@@ -217,13 +226,14 @@ function toPlaywrightCookie(row, decryptValue) {
  * Converts Chrome rows into a Playwright-compatible storageState.
  * @param {Array<object>} rows
  * @param {string} password
- * @returns {{cookies: Array<object>, expired: number, undecryptable: number}}
+ * @returns {{cookies: Array<object>, expired: number, undecryptable: number, invalid: number}}
  */
 function buildStorageState(rows, password) {
   const decryptValue = createCookieDecryptor(password);
   const cookies = [];
   let expired = 0;
   let undecryptable = 0;
+  let invalid = 0;
 
   for (const row of rows) {
     if (!row || !row.name) continue;
@@ -236,6 +246,14 @@ function buildStorageState(rows, password) {
       continue;
     }
     if (!cookie.value) continue;
+    if (
+      !COOKIE_NAME_RE.test(cookie.name) ||
+      !COOKIE_VALUE_RE.test(cookie.value) ||
+      (cookie.sameSite === 'None' && !cookie.secure)
+    ) {
+      invalid += 1;
+      continue;
+    }
     if (isExpired(cookie.expires)) {
       expired += 1;
       continue;
@@ -243,7 +261,7 @@ function buildStorageState(rows, password) {
     cookies.push(cookie);
   }
 
-  return { cookies, expired, undecryptable };
+  return { cookies, expired, undecryptable, invalid };
 }
 
 function authCookiesOf(cookies) {
@@ -397,8 +415,11 @@ async function importChromeSession(options = {}) {
   }
 
   const built = candidates.map((candidate) => {
-    const { cookies, expired, undecryptable } = buildStorageState(candidate.rows, password);
-    return { ...candidate, cookies, expired, undecryptable };
+    const { cookies, expired, undecryptable, invalid } = buildStorageState(
+      candidate.rows,
+      password
+    );
+    return { ...candidate, cookies, expired, undecryptable, invalid };
   });
 
   const best = pickBestCandidate(built);
@@ -427,7 +448,8 @@ async function importChromeSession(options = {}) {
       profile: best.profile,
       stateEntries: storageState.cookies.length,
       authNames: authCookies.map((c) => c.name),
-      expiredDiscarded: best.expired
+      expiredDiscarded: best.expired,
+      invalidDiscarded: best.invalid
     },
     'Cookies AliExpress encontrados no Chrome.'
   );
